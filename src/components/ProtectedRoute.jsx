@@ -16,11 +16,11 @@ const ProtectedRoute = ({ children, requiredRole }) => {
 
   if (!user) {
     // Not logged in: redirect to the appropriate portal
-    if (requiredRoles.includes('admin')) {
-      return <Navigate to="/login" replace />;
-    }
     if (requiredRoles.includes('owner')) {
       return <Navigate to="/partner/login" replace />;
+    }
+    if (requiredRoles.includes('admin')) {
+      return <Navigate to="/login" replace />;
     }
     return <Navigate to="/login" replace />;
   }

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
-import { MapPin, RefreshCw, BarChart3, CalendarDays, Wallet, TrendingUp } from 'lucide-react';
+import { MapPin, RefreshCw, BarChart3, CalendarDays, Wallet, TrendingUp, Plus, Trash2, Edit3, Clock, AlertTriangle, AlertCircle, CheckCircle2, X, ExternalLink, ShieldCheck } from 'lucide-react';
 import { formatSportTypes } from '../utils/sports';
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend } from 'chart.js';
 import { Bar } from 'react-chartjs-2';
@@ -160,6 +160,38 @@ const emptyVenueSettings = {
   courtGroups: [{ ...emptyCourtGroup }],
 };
 
+const SPORTS_OPTIONS = [
+  'Badminton', 'Football Turf', 'Football', 'Cricket', 'Cricket Nets',
+  'Pickleball', 'Tennis', 'Basketball', 'Table Tennis', 'Volleyball', 'Box Cricket', 'Other'
+];
+
+const AMENITY_OPTIONS = [
+  'Parking', 'Restrooms', 'Changing Rooms', 'Drinking Water',
+  'Floodlights', 'Equipment Rental', 'Cafeteria', 'First Aid', 'Locker Room', 'WiFi'
+];
+
+const emptyCreateVenueForm = {
+  name: '',
+  sportTypes: ['Badminton'],
+  location: '',
+  city: '',
+  area: '',
+  landmark: '',
+  address: '',
+  pricePerHour: '',
+  description: '',
+  amenities: ['Parking', 'Restrooms', 'Drinking Water'],
+  latitude: '',
+  longitude: '',
+  contacts: {
+    owner: { name: '', phone: '', email: '' },
+    incharge: { name: '', phone: '', email: '', whatsapp: '' }
+  },
+  courtGroups: [
+    { name: 'Main Court', sports: 'Badminton', courtCount: '1', pricePerHour: '', courtType: 'Standard', dependencyGroup: '', bookingMode: 'independent', isActive: true }
+  ]
+};
+
 const KpiCard = ({ title, value, icon, description }) => (
   <div className="bg-[#151b2b] border border-gray-800 rounded-2xl p-5 hover:border-gray-700 transition duration-300">
     <div className="flex items-center gap-3 mb-4">
@@ -224,6 +256,27 @@ const OwnerDashboard = () => {
   const [settingsMessage, setSettingsMessage] = useState('');
   const [settingsLoading, setSettingsLoading] = useState(false);
 
+  // Deletion Request States
+  const [deletionRequests, setDeletionRequests] = useState([]);
+  const [isDeletionModalOpen, setIsDeletionModalOpen] = useState(false);
+  const [selectedVenueForDeletion, setSelectedVenueForDeletion] = useState(null);
+  const [deletionReason, setDeletionReason] = useState('');
+  const [deletionSubmitting, setDeletionSubmitting] = useState(false);
+  const [deletionModalError, setDeletionModalError] = useState('');
+
+  // Create Venue Modal States
+  const [isCreateVenueOpen, setIsCreateVenueOpen] = useState(false);
+  const [createVenueForm, setCreateVenueForm] = useState(emptyCreateVenueForm);
+  const [createVenueLoading, setCreateVenueLoading] = useState(false);
+  const [createVenueError, setCreateVenueError] = useState('');
+
+  // Edit Venue Modal States
+  const [isEditVenueOpen, setIsEditVenueOpen] = useState(false);
+  const [editingVenue, setEditingVenue] = useState(null);
+  const [editVenueForm, setEditVenueForm] = useState(emptyCreateVenueForm);
+  const [editVenueLoading, setEditVenueLoading] = useState(false);
+  const [editVenueError, setEditVenueError] = useState('');
+
   const token = () => localStorage.getItem('playnow_token');
 
   const authHeaders = () => {
@@ -247,13 +300,15 @@ const OwnerDashboard = () => {
 
     try {
       const headers = authHeaders();
-      const [venuesRes, bookingsRes] = await Promise.all([
+      const [venuesRes, bookingsRes, deletionRes] = await Promise.all([
         fetch(`${API_BASE_URL}/api/venues/my`, { headers }),
         fetch(`${API_BASE_URL}/api/bookings/owner`, { headers }),
+        fetch(`${API_BASE_URL}/api/venue-deletion-requests/my`, { headers }),
       ]);
 
       const venuesData = await readBody(venuesRes);
       const bookingsData = await readBody(bookingsRes);
+      const deletionData = await readBody(deletionRes);
 
       if (!venuesRes.ok || !bookingsRes.ok) {
         setPageMessage(venuesData.message || bookingsData.message || 'Unable to load owner dashboard');
@@ -262,6 +317,7 @@ const OwnerDashboard = () => {
 
       setVenues(Array.isArray(venuesData) ? venuesData : []);
       setBookings(Array.isArray(bookingsData) ? bookingsData : []);
+      setDeletionRequests(Array.isArray(deletionData) ? deletionData : []);
     } catch (error) {
       console.error('Owner dashboard load error:', error);
       setPageMessage('Unable to load dashboard. Please try again.');
@@ -273,6 +329,17 @@ const OwnerDashboard = () => {
   useEffect(() => {
     loadDashboard();
   }, []);
+
+  const pendingDeletionVenueIds = useMemo(() => {
+    const ids = new Set();
+    (deletionRequests || []).forEach((req) => {
+      const vId = req.venueId?._id || req.venueId;
+      if (req.status === 'pending' && vId) {
+        ids.add(vId.toString());
+      }
+    });
+    return ids;
+  }, [deletionRequests]);
 
   const socket = useSocket();
 
@@ -820,6 +887,237 @@ const OwnerDashboard = () => {
     }
   };
 
+  const resetCreateVenueForm = () => {
+    setCreateVenueForm({
+      ...emptyCreateVenueForm,
+      contacts: {
+        owner: {
+          name: user?.name || '',
+          phone: user?.phone || '',
+          email: user?.email || '',
+        },
+        incharge: { name: '', phone: '', email: '', whatsapp: '' }
+      }
+    });
+    setCreateVenueError('');
+  };
+
+  const handleCreateVenueSubmit = async (e) => {
+    e.preventDefault();
+    setCreateVenueError('');
+    setCreateVenueLoading(true);
+
+    try {
+      const payload = {
+        name: createVenueForm.name.trim(),
+        description: createVenueForm.description?.trim() || 'A premium sports venue for athletes.',
+        address: createVenueForm.address.trim(),
+        location: createVenueForm.location?.trim() || [createVenueForm.area, createVenueForm.city].filter(Boolean).join(', ') || createVenueForm.address.trim(),
+        city: createVenueForm.city?.trim() || '',
+        area: createVenueForm.area?.trim() || '',
+        landmark: createVenueForm.landmark?.trim() || '',
+        sportTypes: createVenueForm.sportTypes.length > 0 ? createVenueForm.sportTypes : ['Badminton'],
+        pricePerHour: Number(createVenueForm.pricePerHour),
+        amenities: createVenueForm.amenities,
+        contacts: createVenueForm.contacts,
+        courtGroups: serializeCourtGroups(createVenueForm.courtGroups),
+      };
+
+      const rawLat = createVenueForm.latitude;
+      const rawLng = createVenueForm.longitude;
+      if (rawLat !== '' && rawLat !== undefined && rawLat !== null && rawLng !== '' && rawLng !== undefined && rawLng !== null) {
+        const lat = Number(rawLat);
+        const lng = Number(rawLng);
+        if (Number.isFinite(lat) && lat >= -90 && lat <= 90 && Number.isFinite(lng) && lng >= -180 && lng <= 180) {
+          payload.coordinates = { lat, lng };
+          payload.geo = { type: 'Point', coordinates: [lng, lat] };
+        } else {
+          setCreateVenueError('Invalid coordinates: latitude must be between -90 and 90, longitude between -180 and 180');
+          setCreateVenueLoading(false);
+          return;
+        }
+      }
+
+      const res = await fetch(`${API_BASE_URL}/api/venues`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders(),
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await readBody(res);
+
+      if (!res.ok) {
+        setCreateVenueError(data.message || 'Failed to create venue');
+        return;
+      }
+
+      setIsCreateVenueOpen(false);
+      resetCreateVenueForm();
+      setPageMessage(`Venue "${data.name}" created successfully!`);
+      await loadDashboard();
+    } catch (err) {
+      console.error('Create venue error:', err);
+      setCreateVenueError(err.message || 'Network error creating venue');
+    } finally {
+      setCreateVenueLoading(false);
+    }
+  };
+
+  const handleOpenEditVenue = (venue) => {
+    setEditingVenue(venue);
+    setEditVenueForm({
+      name: venue.name || '',
+      description: venue.description || '',
+      address: venue.address || '',
+      location: venue.location || '',
+      city: venue.city || '',
+      area: venue.area || '',
+      landmark: venue.landmark || '',
+      pricePerHour: venue.pricePerHour ?? '',
+      sportTypes: Array.isArray(venue.sportTypes) && venue.sportTypes.length > 0 ? venue.sportTypes : ['Badminton'],
+      amenities: Array.isArray(venue.amenities) ? venue.amenities : [],
+      latitude: venue.coordinates?.lat ?? '',
+      longitude: venue.coordinates?.lng ?? '',
+      isActive: venue.isActive !== false,
+      contacts: {
+        owner: {
+          name: venue.contacts?.owner?.name || '',
+          phone: venue.contacts?.owner?.phone || '',
+          email: venue.contacts?.owner?.email || '',
+        },
+        incharge: {
+          name: venue.contacts?.incharge?.name || '',
+          phone: venue.contacts?.incharge?.phone || '',
+          email: venue.contacts?.incharge?.email || '',
+          whatsapp: venue.contacts?.incharge?.whatsapp || '',
+        }
+      },
+      courtGroups: normalizeCourtGroupsForForm(venue.courtGroups)
+    });
+    setEditVenueError('');
+    setIsEditVenueOpen(true);
+  };
+
+  const handleEditVenueSubmit = async (e) => {
+    e.preventDefault();
+    if (!editingVenue) return;
+    setEditVenueError('');
+    setEditVenueLoading(true);
+
+    try {
+      const payload = {
+        name: editVenueForm.name.trim(),
+        description: editVenueForm.description?.trim(),
+        address: editVenueForm.address.trim(),
+        location: editVenueForm.location?.trim() || [editVenueForm.area, editVenueForm.city].filter(Boolean).join(', '),
+        city: editVenueForm.city?.trim() || '',
+        area: editVenueForm.area?.trim() || '',
+        landmark: editVenueForm.landmark?.trim() || '',
+        sportTypes: editVenueForm.sportTypes.length > 0 ? editVenueForm.sportTypes : ['Badminton'],
+        pricePerHour: Number(editVenueForm.pricePerHour),
+        amenities: editVenueForm.amenities,
+        contacts: editVenueForm.contacts,
+        courtGroups: serializeCourtGroups(editVenueForm.courtGroups),
+        isActive: editVenueForm.isActive,
+      };
+
+      const rawLat = editVenueForm.latitude;
+      const rawLng = editVenueForm.longitude;
+      if (rawLat !== '' && rawLat !== undefined && rawLat !== null && rawLng !== '' && rawLng !== undefined && rawLng !== null) {
+        const lat = Number(rawLat);
+        const lng = Number(rawLng);
+        if (Number.isFinite(lat) && lat >= -90 && lat <= 90 && Number.isFinite(lng) && lng >= -180 && lng <= 180) {
+          payload.coordinates = { lat, lng };
+          payload.geo = { type: 'Point', coordinates: [lng, lat] };
+        } else {
+          setEditVenueError('Invalid coordinates: latitude must be between -90 and 90, longitude between -180 and 180');
+          setEditVenueLoading(false);
+          return;
+        }
+      }
+
+      const res = await fetch(`${API_BASE_URL}/api/venues/${editingVenue._id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders(),
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await readBody(res);
+
+      if (!res.ok) {
+        setEditVenueError(data.message || 'Failed to update venue');
+        return;
+      }
+
+      setIsEditVenueOpen(false);
+      setEditingVenue(null);
+      setPageMessage(`Venue "${data.name}" updated successfully!`);
+      await loadDashboard();
+    } catch (err) {
+      console.error('Update venue error:', err);
+      setEditVenueError(err.message || 'Network error updating venue');
+    } finally {
+      setEditVenueLoading(false);
+    }
+  };
+
+  const handleOpenDeletionModal = (venue) => {
+    setSelectedVenueForDeletion(venue);
+    setDeletionReason('');
+    setDeletionModalError('');
+    setIsDeletionModalOpen(true);
+  };
+
+  const handleDeletionSubmit = async (e) => {
+    e.preventDefault();
+    if (!selectedVenueForDeletion) return;
+    if (!deletionReason || deletionReason.trim().length < 5) {
+      setDeletionModalError('Please enter a deletion reason of at least 5 characters.');
+      return;
+    }
+
+    setDeletionSubmitting(true);
+    setDeletionModalError('');
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/venue-deletion-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders(),
+        },
+        body: JSON.stringify({
+          venueId: selectedVenueForDeletion._id,
+          reason: deletionReason.trim(),
+        }),
+      });
+
+      const data = await readBody(res);
+
+      if (!res.ok) {
+        setDeletionModalError(data.message || 'Failed to submit deletion request');
+        return;
+      }
+
+      setIsDeletionModalOpen(false);
+      setSelectedVenueForDeletion(null);
+      setDeletionReason('');
+      setPageMessage('Deletion request submitted. Our admin team will review it shortly.');
+      await loadDashboard();
+    } catch (err) {
+      console.error('Deletion request error:', err);
+      setDeletionModalError(err.message || 'Network error submitting request');
+    } finally {
+      setDeletionSubmitting(false);
+    }
+  };
+
   const renderBookingList = (items, includeCollectAction = false) => (
     <div className="bg-[#151b2b] rounded-2xl border border-gray-800 overflow-hidden">
       {items.length === 0 ? (
@@ -901,31 +1199,6 @@ const OwnerDashboard = () => {
     </div>
   );
 
-  // Belt-and-suspenders guard: if the user has owner role but zero venues
-  // (e.g. their last venue was deleted), show a friendly empty state.
-  if (!loading && venues.length === 0 && !pageMessage) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#0a0f1c] px-4">
-        <div className="text-center max-w-sm">
-          <div className="w-20 h-20 rounded-full bg-[#39FF14]/10 border border-[#39FF14]/30 flex items-center justify-center mx-auto mb-6">
-            <MapPin size={36} className="text-[#39FF14]" />
-          </div>
-          <h2 className="text-2xl font-bold text-white mb-3">You don&apos;t own any venues yet.</h2>
-          <p className="text-gray-400 mb-8 text-sm leading-relaxed">
-            Your owner account is active, but you have no venues assigned to it.
-            Apply to become a venue partner to get started.
-          </p>
-          <button
-            onClick={() => navigate('/partner/register')}
-            className="bg-[#39FF14] text-black font-bold px-6 py-3 rounded-2xl hover:bg-[#32e612] transition-colors duration-200"
-          >
-            Become a Venue Partner
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="pt-24 pb-24 px-4 max-w-7xl mx-auto min-h-screen">
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
@@ -935,7 +1208,16 @@ const OwnerDashboard = () => {
             Manage venues, bookings, slots, and balances.
           </p>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
+          <button
+            onClick={() => {
+              resetCreateVenueForm();
+              setIsCreateVenueOpen(true);
+            }}
+            className="bg-[#39FF14] text-black font-black px-5 py-2.5 rounded-xl text-xs uppercase tracking-wider hover:bg-[#32e612] transition flex items-center gap-2 shadow-lg shadow-[#39FF14]/20 cursor-pointer"
+          >
+            <Plus size={16} /> Create Venue
+          </button>
           <button
             onClick={loadDashboard}
             className="bg-[#151b2b] border border-gray-800 px-4 py-2 rounded-xl text-gray-300 hover:text-white transition flex items-center gap-2"
@@ -951,6 +1233,32 @@ const OwnerDashboard = () => {
       {pageMessage && (
         <div className="mb-6 bg-red-500/10 border border-red-500/40 text-red-400 rounded-xl px-4 py-3 text-sm">
           {pageMessage}
+        </div>
+      )}
+
+      {!loading && venues.length === 0 && (
+        <div className="mb-8 bg-[#151b2b] border border-yellow-500/30 rounded-2xl p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-lg">
+          <div className="flex items-start gap-4">
+            <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-xl text-yellow-400 mt-0.5">
+              <MapPin size={24} />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-white">No Approved Venues Assigned Yet</h3>
+              <p className="text-sm text-gray-400 mt-1 max-w-2xl leading-relaxed">
+                Your owner account is active, but you currently have no approved venues assigned to your profile.
+                Once an administrator reviews and approves your turf application, your venue details, courts, slots, and bookings will appear here automatically.
+              </p>
+              <p className="text-xs text-gray-500 mt-2">
+                Need assistance with onboarding? Contact PlayNow support at <span className="text-[#39FF14]">playnowsupport@gmail.com</span>.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={loadDashboard}
+            className="whitespace-nowrap bg-[#39FF14]/10 hover:bg-[#39FF14] text-[#39FF14] hover:text-black border border-[#39FF14]/40 font-bold px-5 py-2.5 rounded-xl text-xs uppercase tracking-wider transition cursor-pointer flex items-center gap-2"
+          >
+            <RefreshCw size={14} /> Refresh Status
+          </button>
         </div>
       )}
 
@@ -989,52 +1297,235 @@ const OwnerDashboard = () => {
         </div>
       </div>
 
+      {/* Navigation Tabs */}
+      <div className="flex gap-3 mb-8 overflow-x-auto pb-2 hide-scrollbar">
+        {[
+          ['venues', 'My Venues'],
+          ['bookings', 'My Bookings'],
+          ['pending-balance', 'Pending Balance'],
+          ['slots', 'Manage Slots'],
+          ['generate-slots', 'Generate Slots'],
+          ['recurring-blocks', 'Recurring Blocks'],
+          ['deletion-requests', 'Deletion Requests'],
+          ['settings', 'Venue Settings'],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setActiveTab(id)}
+            className={`whitespace-nowrap px-5 py-3 rounded-xl font-bold transition cursor-pointer ${activeTab === id ? 'bg-[#39FF14] text-black' : 'bg-[#151b2b] text-gray-400 hover:text-white'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {activeTab === 'venues' && (
         <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {venues.length === 0 ? (
-            <div className="md:col-span-2 bg-[#151b2b] border border-gray-800 rounded-2xl p-10 text-center text-gray-500">
-              No venues assigned to this owner yet.
+            <div className="md:col-span-2 bg-[#151b2b] border border-gray-800 rounded-2xl p-10 text-center">
+              <div className="w-16 h-16 rounded-full bg-[#39FF14]/10 border border-[#39FF14]/30 flex items-center justify-center mx-auto mb-4">
+                <MapPin size={28} className="text-[#39FF14]" />
+              </div>
+              <h3 className="text-lg font-bold text-white mb-2">No Venues Assigned</h3>
+              <p className="text-gray-400 text-sm max-w-md mx-auto mb-6 leading-relaxed">
+                You do not have any active venues linked to your account yet. You can create a new sports venue right now, or await admin approval of your partner application.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  onClick={() => {
+                    resetCreateVenueForm();
+                    setIsCreateVenueOpen(true);
+                  }}
+                  className="bg-[#39FF14] text-black font-extrabold px-5 py-2.5 rounded-xl text-xs uppercase tracking-wider hover:bg-[#32e612] transition flex items-center gap-2 shadow-lg shadow-[#39FF14]/20 cursor-pointer"
+                >
+                  <Plus size={14} /> Create Venue
+                </button>
+                <button
+                  onClick={loadDashboard}
+                  className="bg-[#151b2b] border border-gray-700 hover:border-[#39FF14] text-gray-300 hover:text-white px-5 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw size={14} /> Check for Updates
+                </button>
+              </div>
             </div>
-          ) : venues.map((venue) => (
-            <div key={venue._id} className="bg-[#151b2b] border border-gray-800 rounded-2xl p-6">
-              <div className="flex items-start justify-between gap-4">
+          ) : venues.map((venue) => {
+            const hasPendingDeletion = pendingDeletionVenueIds.has(venue._id.toString());
+            return (
+              <div key={venue._id} className="bg-[#151b2b] border border-gray-800 rounded-2xl p-6 flex flex-col justify-between">
                 <div>
-                  <h2 className="text-xl font-black text-white">{venue.name}</h2>
-                  <p className="text-sm text-gray-400 mt-2 flex items-center gap-2"><MapPin size={14} /> {formatVenueLocation(venue)}</p>
-                  {venue.venueCode && <p className="text-xs text-gray-600 mt-1">Code: {venue.venueCode}</p>}
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h2 className="text-xl font-black text-white">{venue.name}</h2>
+                      <p className="text-sm text-gray-400 mt-2 flex items-center gap-2"><MapPin size={14} /> {formatVenueLocation(venue)}</p>
+                      {venue.venueCode && <p className="text-xs text-gray-600 mt-1">Code: {venue.venueCode}</p>}
+                    </div>
+                    <div className="flex flex-col items-end gap-1.5">
+                      <span className={`text-xs font-black uppercase px-3 py-1 rounded-full ${venue.isActive !== false ? 'bg-[#39FF14]/10 text-[#39FF14]' : 'bg-red-500/10 text-red-400'}`}>
+                        {venue.isActive !== false ? 'Active' : 'Inactive'}
+                      </span>
+                      {hasPendingDeletion && (
+                        <span className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-yellow-500/10 text-yellow-400 border border-yellow-500/30 flex items-center gap-1">
+                          <AlertCircle size={10} /> Deletion Pending
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
+                    <div className="bg-[#0a0f1c] border border-gray-800 rounded-xl p-3">
+                      <p className="text-gray-500 text-xs uppercase font-bold">Price</p>
+                      <p className="font-black text-white mt-1">{formatCurrency(venue.pricePerHour)}/hr</p>
+                    </div>
+                    <div className="bg-[#0a0f1c] border border-gray-800 rounded-xl p-3">
+                      <p className="text-gray-500 text-xs uppercase font-bold">Courts</p>
+                      <p className="font-black text-white mt-1">{venue.courts || venue.numberOfCourts || (venue.courtGroups?.length || '1')}</p>
+                    </div>
+                    <div className="bg-[#0a0f1c] border border-gray-800 rounded-xl p-3">
+                      <p className="text-gray-500 text-xs uppercase font-bold">Sports</p>
+                      <p className="font-black text-white mt-1">{formatSportTypes(venue.sportTypes) || 'Not set'}</p>
+                    </div>
+                    <div className="bg-[#0a0f1c] border border-gray-800 rounded-xl p-3">
+                      <p className="text-gray-500 text-xs uppercase font-bold">Status</p>
+                      <p className="font-black text-white mt-1">{venue.isActive !== false ? 'Active' : 'Inactive'}</p>
+                    </div>
+                  </div>
+                  {venue.description && <p className="text-sm text-gray-500 mt-4 line-clamp-2">{venue.description}</p>}
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {getVenueCourtGroups(venue).map((group, gIdx) => (
+                      <span key={`${group.courtCode || 'group'}-${gIdx}`} className="text-[10px] bg-[#0a0f1c] text-gray-400 border border-gray-800 rounded-lg px-2 py-1 font-bold uppercase">
+                        {group.name}: {formatCourtGroupSports(group.sports)} | {group.courtCount || 1} court{Number(group.courtCount || 1) === 1 ? '' : 's'}{group.bookingMode && group.bookingMode !== 'independent' ? ` | ${group.bookingMode}` : ''}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-                <span className={`text-xs font-black uppercase px-3 py-1 rounded-full ${venue.isActive !== false ? 'bg-[#39FF14]/10 text-[#39FF14]' : 'bg-red-500/10 text-red-400'}`}>
-                  {venue.isActive !== false ? 'Active' : 'Inactive'}
-                </span>
+
+                {/* Venue Action Buttons */}
+                <div className="mt-6 pt-4 border-t border-gray-800/80 flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => {
+                      setSlotFilters((c) => ({ ...c, venueId: venue._id }));
+                      setActiveTab('slots');
+                    }}
+                    className="bg-[#0a0f1c] hover:bg-[#39FF14] text-gray-300 hover:text-black border border-gray-700 hover:border-[#39FF14] text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Clock size={13} /> Manage Slots
+                  </button>
+                  <button
+                    onClick={() => {
+                      setRecurringRuleForm((c) => ({ ...c, venueId: venue._id }));
+                      setActiveTab('recurring-blocks');
+                    }}
+                    className="bg-[#0a0f1c] hover:bg-yellow-400 text-gray-300 hover:text-black border border-gray-700 hover:border-yellow-400 text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <AlertTriangle size={13} /> Recurring Blocks
+                  </button>
+                  <button
+                    onClick={() => {
+                      setBookingFilters((c) => ({ ...c, search: venue.name }));
+                      setActiveTab('bookings');
+                    }}
+                    className="bg-[#0a0f1c] hover:bg-white text-gray-300 hover:text-black border border-gray-700 hover:border-white text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <BarChart3 size={13} /> Bookings
+                  </button>
+                  <button
+                    onClick={() => handleOpenEditVenue(venue)}
+                    className="bg-[#0a0f1c] hover:bg-cyan-400 text-gray-300 hover:text-black border border-gray-700 hover:border-cyan-400 text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Edit3 size={13} /> Edit Venue
+                  </button>
+                  <button
+                    onClick={() => window.open(`/venues/${venue._id}`, '_blank')}
+                    className="bg-[#0a0f1c] hover:bg-white/20 text-gray-400 hover:text-white border border-gray-800 text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                    title="Open customer view in new tab"
+                  >
+                    <ExternalLink size={13} /> View Live
+                  </button>
+                  {hasPendingDeletion ? (
+                    <span className="ml-auto text-xs font-bold text-yellow-400/90 bg-yellow-500/10 border border-yellow-500/20 px-3 py-2 rounded-xl flex items-center gap-1.5">
+                      <AlertCircle size={13} /> Deletion Pending
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => handleOpenDeletionModal(venue)}
+                      className="ml-auto bg-red-500/10 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/20 text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 size={13} /> Request Deletion
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
-                <div className="bg-[#0a0f1c] border border-gray-800 rounded-xl p-3">
-                  <p className="text-gray-500 text-xs uppercase font-bold">Price</p>
-                  <p className="font-black text-white mt-1">{formatCurrency(venue.pricePerHour)}/hr</p>
-                </div>
-                <div className="bg-[#0a0f1c] border border-gray-800 rounded-xl p-3">
-                  <p className="text-gray-500 text-xs uppercase font-bold">Courts</p>
-                  <p className="font-black text-white mt-1">{venue.courts || venue.numberOfCourts || 'Not set'}</p>
-                </div>
-                <div className="bg-[#0a0f1c] border border-gray-800 rounded-xl p-3">
-                  <p className="text-gray-500 text-xs uppercase font-bold">Sports</p>
-                  <p className="font-black text-white mt-1">{formatSportTypes(venue.sportTypes) || 'Not set'}</p>
-                </div>
-                <div className="bg-[#0a0f1c] border border-gray-800 rounded-xl p-3">
-                  <p className="text-gray-500 text-xs uppercase font-bold">Status</p>
-                  <p className="font-black text-white mt-1">{venue.isActive !== false ? 'Active' : 'Inactive'}</p>
-                </div>
-              </div>
-              <p className="text-sm text-gray-500 mt-4">{venue.description}</p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {getVenueCourtGroups(venue).map((group) => (
-                  <span key={group.courtCode} className="text-[10px] bg-[#0a0f1c] text-gray-400 border border-gray-800 rounded-lg px-2 py-1 font-bold uppercase">
-                    {group.name}: {formatCourtGroupSports(group.sports)} | {group.courtCount || 1} court{Number(group.courtCount || 1) === 1 ? '' : 's'}{group.bookingMode && group.bookingMode !== 'independent' ? ` | ${group.bookingMode}` : ''}
-                  </span>
-                ))}
-              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {activeTab === 'deletion-requests' && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-4 mb-2">
+            <div>
+              <h2 className="text-xl font-black text-white">Venue Deletion Requests</h2>
+              <p className="text-xs text-gray-400 mt-1">Track the review status of your submitted venue deletion requests.</p>
             </div>
-          ))}
+            <button
+              onClick={loadDashboard}
+              className="bg-[#151b2b] border border-gray-800 text-gray-300 hover:text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <RefreshCw size={13} /> Refresh
+            </button>
+          </div>
+
+          {deletionRequests.length === 0 ? (
+            <div className="bg-[#151b2b] border border-gray-800 rounded-2xl p-10 text-center">
+              <div className="w-16 h-16 rounded-full bg-gray-800/60 border border-gray-700 flex items-center justify-center mx-auto mb-4">
+                <Trash2 size={24} className="text-gray-500" />
+              </div>
+              <h3 className="text-lg font-bold text-white mb-2">No Deletion Requests</h3>
+              <p className="text-gray-400 text-sm max-w-md mx-auto">
+                You have not submitted any venue deletion requests. To request removal of an existing turf, click &ldquo;Request Deletion&rdquo; on that venue in the My Venues tab.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {deletionRequests.map((req) => (
+                <div key={req._id} className="bg-[#151b2b] border border-gray-800 rounded-2xl p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-lg font-bold text-white">{req.venueName || req.venueId?.name || 'Venue'}</h3>
+                      <p className="text-xs text-gray-500 mt-1">Submitted on {new Date(req.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                    </div>
+                    <span className={`text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full ${req.status === 'approved' ? 'bg-red-500/10 text-red-400 border border-red-500/30' : req.status === 'rejected' ? 'bg-gray-800 text-gray-400 border border-gray-700' : 'bg-yellow-500/10 text-yellow-400 border border-yellow-500/30'}`}>
+                      {req.status}
+                    </span>
+                  </div>
+
+                  <div className="bg-[#0a0f1c] border border-gray-800/80 rounded-xl p-3 text-xs">
+                    <p className="text-gray-400 uppercase font-bold tracking-wider text-[10px] mb-1">Your Stated Reason:</p>
+                    <p className="text-gray-200 italic">&ldquo;{req.reason}&rdquo;</p>
+                  </div>
+
+                  {req.status === 'rejected' && req.rejectionReason && (
+                    <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 text-xs text-red-400">
+                      <p className="font-bold text-[10px] uppercase tracking-wider mb-1">Admin Rejection Feedback:</p>
+                      <p>{req.rejectionReason}</p>
+                    </div>
+                  )}
+
+                  {req.status === 'approved' && (
+                    <div className="bg-green-500/10 border border-green-500/30 rounded-xl p-3 text-xs text-green-400">
+                      <p className="font-bold text-[10px] uppercase tracking-wider mb-1">Status Note:</p>
+                      <p>Deletion approved. This venue has been deactivated from public bookings.</p>
+                    </div>
+                  )}
+
+                  {req.status === 'pending' && (
+                    <p className="text-xs text-yellow-400/80 flex items-center gap-1.5">
+                      <Clock size={12} /> Under admin review. The venue remains active until reviewed.
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -1573,11 +2064,751 @@ const OwnerDashboard = () => {
           <button
             type="submit"
             disabled={settingsLoading || !venueSettings.venueId}
-            className="w-full md:w-auto bg-[#39FF14] text-black font-bold px-6 py-3 rounded-xl disabled:opacity-50"
+            className="w-full md:w-auto bg-[#39FF14] text-black font-bold px-6 py-3 rounded-xl disabled:opacity-50 cursor-pointer"
           >
             {settingsLoading ? 'Saving...' : 'Save Venue Settings'}
           </button>
         </form>
+      )}
+
+      {/* CREATE VENUE MODAL */}
+      {isCreateVenueOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#151b2b] border border-gray-800 rounded-3xl w-full max-w-3xl max-h-[90vh] overflow-y-auto shadow-2xl p-6 md:p-8 space-y-6">
+            <div className="flex items-center justify-between border-b border-gray-800 pb-4">
+              <div>
+                <h2 className="text-2xl font-black text-white">Create New Sports Venue</h2>
+                <p className="text-xs text-gray-400 mt-1">Add another turf or arena to your PlayNow owner profile.</p>
+              </div>
+              <button
+                onClick={() => setIsCreateVenueOpen(false)}
+                className="p-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white transition cursor-pointer"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {createVenueError && (
+              <div className="bg-red-500/10 border border-red-500/30 text-red-400 rounded-xl p-4 text-xs flex items-center gap-2">
+                <AlertCircle size={16} className="shrink-0" />
+                <span>{createVenueError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleCreateVenueSubmit} className="space-y-6">
+              {/* Basic Info */}
+              <div className="space-y-4">
+                <h3 className="text-xs font-black uppercase tracking-wider text-[#39FF14]">Basic Details</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Venue Name *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Smash Badminton Arena"
+                      value={createVenueForm.name}
+                      onChange={(e) => setCreateVenueForm((c) => ({ ...c, name: e.target.value }))}
+                      className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Price Per Hour (₹) *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      placeholder="e.g. 600"
+                      value={createVenueForm.pricePerHour}
+                      onChange={(e) => setCreateVenueForm((c) => ({ ...c, pricePerHour: e.target.value }))}
+                      className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Full Address *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Complete street address"
+                    value={createVenueForm.address}
+                    onChange={(e) => setCreateVenueForm((c) => ({ ...c, address: e.target.value }))}
+                    className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">City</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Coimbatore"
+                      value={createVenueForm.city}
+                      onChange={(e) => setCreateVenueForm((c) => ({ ...c, city: e.target.value }))}
+                      className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Area / Locality</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. RS Puram"
+                      value={createVenueForm.area}
+                      onChange={(e) => setCreateVenueForm((c) => ({ ...c, area: e.target.value }))}
+                      className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Landmark</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Near Bus Stand"
+                      value={createVenueForm.landmark}
+                      onChange={(e) => setCreateVenueForm((c) => ({ ...c, landmark: e.target.value }))}
+                      className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Description</label>
+                  <textarea
+                    rows={3}
+                    placeholder="Describe your arena, surface type, lighting, rules, etc."
+                    value={createVenueForm.description}
+                    onChange={(e) => setCreateVenueForm((c) => ({ ...c, description: e.target.value }))}
+                    className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Sports Supported */}
+              <div className="space-y-3">
+                <h3 className="text-xs font-black uppercase tracking-wider text-[#39FF14]">Sports Supported</h3>
+                <p className="text-xs text-gray-400">Select all sports available at this facility.</p>
+                <div className="flex flex-wrap gap-2">
+                  {SPORTS_OPTIONS.map((sport) => {
+                    const isSelected = createVenueForm.sportTypes.includes(sport);
+                    return (
+                      <button
+                        type="button"
+                        key={sport}
+                        onClick={() => {
+                          setCreateVenueForm((c) => ({
+                            ...c,
+                            sportTypes: isSelected
+                              ? (c.sportTypes.length > 1 ? c.sportTypes.filter((s) => s !== sport) : c.sportTypes)
+                              : [...c.sportTypes, sport]
+                          }));
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${isSelected ? 'bg-[#39FF14] text-black shadow-md shadow-[#39FF14]/20' : 'bg-[#0a0f1c] text-gray-400 border border-gray-800 hover:text-white'}`}
+                      >
+                        {sport}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Amenities */}
+              <div className="space-y-3">
+                <h3 className="text-xs font-black uppercase tracking-wider text-[#39FF14]">Amenities</h3>
+                <div className="flex flex-wrap gap-2">
+                  {AMENITY_OPTIONS.map((amenity) => {
+                    const isSelected = createVenueForm.amenities.includes(amenity);
+                    return (
+                      <button
+                        type="button"
+                        key={amenity}
+                        onClick={() => {
+                          setCreateVenueForm((c) => ({
+                            ...c,
+                            amenities: isSelected
+                              ? c.amenities.filter((a) => a !== amenity)
+                              : [...c.amenities, amenity]
+                          }));
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${isSelected ? 'bg-cyan-400 text-black shadow-md shadow-cyan-400/20' : 'bg-[#0a0f1c] text-gray-400 border border-gray-800 hover:text-white'}`}
+                      >
+                        {amenity}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Optional Coordinates */}
+              <div className="space-y-3 p-4 bg-[#0a0f1c] border border-gray-800/80 rounded-2xl">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-gray-300">Map Coordinates (Optional)</h3>
+                  <span className="text-[10px] text-gray-500 font-bold uppercase">Leave empty if unknown</span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-400 uppercase mb-1">Latitude</label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="e.g. 11.0168"
+                      value={createVenueForm.latitude}
+                      onChange={(e) => setCreateVenueForm((c) => ({ ...c, latitude: e.target.value }))}
+                      className="w-full bg-[#151b2b] border border-gray-800 rounded-xl px-4 py-2.5 text-white text-xs outline-none focus:border-[#39FF14]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-400 uppercase mb-1">Longitude</label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="e.g. 76.9558"
+                      value={createVenueForm.longitude}
+                      onChange={(e) => setCreateVenueForm((c) => ({ ...c, longitude: e.target.value }))}
+                      className="w-full bg-[#151b2b] border border-gray-800 rounded-xl px-4 py-2.5 text-white text-xs outline-none focus:border-[#39FF14]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Court Groups */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-[#39FF14]">Court Blocks</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateVenueForm((c) => ({
+                        ...c,
+                        courtGroups: [
+                          ...c.courtGroups,
+                          {
+                            name: `Court ${c.courtGroups.length + 1}`,
+                            sports: c.sportTypes.join(', '),
+                            courtCount: '1',
+                            pricePerHour: c.pricePerHour || '',
+                            courtType: 'Standard',
+                            dependencyGroup: '',
+                            bookingMode: 'independent',
+                            isActive: true
+                          }
+                        ]
+                      }));
+                    }}
+                    className="bg-white/10 hover:bg-white/20 text-white font-bold text-xs rounded-xl px-3 py-1.5 transition cursor-pointer"
+                  >
+                    + Add Court
+                  </button>
+                </div>
+
+                {createVenueForm.courtGroups.map((group, idx) => (
+                  <div key={idx} className="bg-[#0a0f1c] border border-gray-800 rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-gray-300 uppercase">Court Block #{idx + 1}</span>
+                      {createVenueForm.courtGroups.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCreateVenueForm((c) => ({
+                              ...c,
+                              courtGroups: c.courtGroups.filter((_, i) => i !== idx)
+                            }));
+                          }}
+                          className="text-red-400 hover:text-red-300 text-xs font-bold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Block Name</label>
+                        <input
+                          type="text"
+                          required
+                          value={group.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCreateVenueForm((c) => ({
+                              ...c,
+                              courtGroups: c.courtGroups.map((g, i) => i === idx ? { ...g, name: val } : g)
+                            }));
+                          }}
+                          className="w-full bg-[#151b2b] border border-gray-800 rounded-lg px-3 py-2 text-white text-xs outline-none focus:border-[#39FF14]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Court Count</label>
+                        <input
+                          type="number"
+                          min="1"
+                          required
+                          value={group.courtCount}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCreateVenueForm((c) => ({
+                              ...c,
+                              courtGroups: c.courtGroups.map((g, i) => i === idx ? { ...g, courtCount: val } : g)
+                            }));
+                          }}
+                          className="w-full bg-[#151b2b] border border-gray-800 rounded-lg px-3 py-2 text-white text-xs outline-none focus:border-[#39FF14]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Price / Hr</label>
+                        <input
+                          type="number"
+                          min="1"
+                          required
+                          value={group.pricePerHour}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCreateVenueForm((c) => ({
+                              ...c,
+                              courtGroups: c.courtGroups.map((g, i) => i === idx ? { ...g, pricePerHour: val } : g)
+                            }));
+                          }}
+                          className="w-full bg-[#151b2b] border border-gray-800 rounded-lg px-3 py-2 text-white text-xs outline-none focus:border-[#39FF14]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Form Actions */}
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-800">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateVenueOpen(false)}
+                  className="px-5 py-2.5 rounded-xl border border-gray-700 text-gray-300 hover:text-white text-xs font-bold transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={createVenueLoading}
+                  className="bg-[#39FF14] text-black font-extrabold px-6 py-2.5 rounded-xl text-xs uppercase tracking-wider hover:bg-[#32e612] transition disabled:opacity-50 flex items-center gap-2 cursor-pointer shadow-lg shadow-[#39FF14]/20"
+                >
+                  {createVenueLoading ? 'Creating Venue...' : 'Create Venue'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT VENUE MODAL */}
+      {isEditVenueOpen && editingVenue && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#151b2b] border border-gray-800 rounded-3xl w-full max-w-3xl max-h-[90vh] overflow-y-auto shadow-2xl p-6 md:p-8 space-y-6">
+            <div className="flex items-center justify-between border-b border-gray-800 pb-4">
+              <div>
+                <h2 className="text-2xl font-black text-white">Edit Venue: {editingVenue.name}</h2>
+                <p className="text-xs text-gray-400 mt-1">Update details, pricing, sports, and court specifications.</p>
+              </div>
+              <button
+                onClick={() => {
+                  setIsEditVenueOpen(false);
+                  setEditingVenue(null);
+                }}
+                className="p-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white transition cursor-pointer"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {editVenueError && (
+              <div className="bg-red-500/10 border border-red-500/30 text-red-400 rounded-xl p-4 text-xs flex items-center gap-2">
+                <AlertCircle size={16} className="shrink-0" />
+                <span>{editVenueError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleEditVenueSubmit} className="space-y-6">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-[#39FF14]">Venue Information</h3>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editVenueForm.isActive}
+                      onChange={(e) => setEditVenueForm((c) => ({ ...c, isActive: e.target.checked }))}
+                      className="rounded"
+                    />
+                    <span className="text-xs font-bold text-gray-300">Venue Active</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Venue Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={editVenueForm.name}
+                      onChange={(e) => setEditVenueForm((c) => ({ ...c, name: e.target.value }))}
+                      className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Price Per Hour (₹) *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      value={editVenueForm.pricePerHour}
+                      onChange={(e) => setEditVenueForm((c) => ({ ...c, pricePerHour: e.target.value }))}
+                      className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Full Address *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editVenueForm.address}
+                    onChange={(e) => setEditVenueForm((c) => ({ ...c, address: e.target.value }))}
+                    className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">City</label>
+                    <input
+                      type="text"
+                      value={editVenueForm.city}
+                      onChange={(e) => setEditVenueForm((c) => ({ ...c, city: e.target.value }))}
+                      className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Area / Locality</label>
+                    <input
+                      type="text"
+                      value={editVenueForm.area}
+                      onChange={(e) => setEditVenueForm((c) => ({ ...c, area: e.target.value }))}
+                      className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Landmark</label>
+                    <input
+                      type="text"
+                      value={editVenueForm.landmark}
+                      onChange={(e) => setEditVenueForm((c) => ({ ...c, landmark: e.target.value }))}
+                      className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-400 uppercase mb-2">Description</label>
+                  <textarea
+                    rows={3}
+                    value={editVenueForm.description}
+                    onChange={(e) => setEditVenueForm((c) => ({ ...c, description: e.target.value }))}
+                    className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl px-4 py-3 text-white text-sm focus:border-[#39FF14] outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Sports Supported */}
+              <div className="space-y-3">
+                <h3 className="text-xs font-black uppercase tracking-wider text-[#39FF14]">Sports Supported</h3>
+                <div className="flex flex-wrap gap-2">
+                  {SPORTS_OPTIONS.map((sport) => {
+                    const isSelected = editVenueForm.sportTypes.includes(sport);
+                    return (
+                      <button
+                        type="button"
+                        key={sport}
+                        onClick={() => {
+                          setEditVenueForm((c) => ({
+                            ...c,
+                            sportTypes: isSelected
+                              ? (c.sportTypes.length > 1 ? c.sportTypes.filter((s) => s !== sport) : c.sportTypes)
+                              : [...c.sportTypes, sport]
+                          }));
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${isSelected ? 'bg-[#39FF14] text-black shadow-md shadow-[#39FF14]/20' : 'bg-[#0a0f1c] text-gray-400 border border-gray-800 hover:text-white'}`}
+                      >
+                        {sport}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Amenities */}
+              <div className="space-y-3">
+                <h3 className="text-xs font-black uppercase tracking-wider text-[#39FF14]">Amenities</h3>
+                <div className="flex flex-wrap gap-2">
+                  {AMENITY_OPTIONS.map((amenity) => {
+                    const isSelected = editVenueForm.amenities.includes(amenity);
+                    return (
+                      <button
+                        type="button"
+                        key={amenity}
+                        onClick={() => {
+                          setEditVenueForm((c) => ({
+                            ...c,
+                            amenities: isSelected
+                              ? c.amenities.filter((a) => a !== amenity)
+                              : [...c.amenities, amenity]
+                          }));
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${isSelected ? 'bg-cyan-400 text-black shadow-md shadow-cyan-400/20' : 'bg-[#0a0f1c] text-gray-400 border border-gray-800 hover:text-white'}`}
+                      >
+                        {amenity}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Optional Coordinates */}
+              <div className="space-y-3 p-4 bg-[#0a0f1c] border border-gray-800/80 rounded-2xl">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-gray-300">Map Coordinates</h3>
+                  <span className="text-[10px] text-gray-500 font-bold uppercase">Leave empty to preserve or omit</span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-400 uppercase mb-1">Latitude</label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="e.g. 11.0168"
+                      value={editVenueForm.latitude}
+                      onChange={(e) => setEditVenueForm((c) => ({ ...c, latitude: e.target.value }))}
+                      className="w-full bg-[#151b2b] border border-gray-800 rounded-xl px-4 py-2.5 text-white text-xs outline-none focus:border-[#39FF14]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-400 uppercase mb-1">Longitude</label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="e.g. 76.9558"
+                      value={editVenueForm.longitude}
+                      onChange={(e) => setEditVenueForm((c) => ({ ...c, longitude: e.target.value }))}
+                      className="w-full bg-[#151b2b] border border-gray-800 rounded-xl px-4 py-2.5 text-white text-xs outline-none focus:border-[#39FF14]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Court Groups */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-[#39FF14]">Court Blocks</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditVenueForm((c) => ({
+                        ...c,
+                        courtGroups: [
+                          ...c.courtGroups,
+                          {
+                            courtCode: '',
+                            name: `Court ${c.courtGroups.length + 1}`,
+                            sports: c.sportTypes.join(', '),
+                            courtCount: '1',
+                            pricePerHour: c.pricePerHour || '',
+                            courtType: 'Standard',
+                            dependencyGroup: '',
+                            bookingMode: 'independent',
+                            isActive: true
+                          }
+                        ]
+                      }));
+                    }}
+                    className="bg-white/10 hover:bg-white/20 text-white font-bold text-xs rounded-xl px-3 py-1.5 transition cursor-pointer"
+                  >
+                    + Add Court
+                  </button>
+                </div>
+
+                {editVenueForm.courtGroups.map((group, idx) => (
+                  <div key={idx} className="bg-[#0a0f1c] border border-gray-800 rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-gray-300 uppercase">Court Block #{idx + 1} {group.courtCode && `(${group.courtCode})`}</span>
+                      {editVenueForm.courtGroups.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditVenueForm((c) => ({
+                              ...c,
+                              courtGroups: c.courtGroups.filter((_, i) => i !== idx)
+                            }));
+                          }}
+                          className="text-red-400 hover:text-red-300 text-xs font-bold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Block Name</label>
+                        <input
+                          type="text"
+                          required
+                          value={group.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditVenueForm((c) => ({
+                              ...c,
+                              courtGroups: c.courtGroups.map((g, i) => i === idx ? { ...g, name: val } : g)
+                            }));
+                          }}
+                          className="w-full bg-[#151b2b] border border-gray-800 rounded-lg px-3 py-2 text-white text-xs outline-none focus:border-[#39FF14]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Court Count</label>
+                        <input
+                          type="number"
+                          min="1"
+                          required
+                          value={group.courtCount}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditVenueForm((c) => ({
+                              ...c,
+                              courtGroups: c.courtGroups.map((g, i) => i === idx ? { ...g, courtCount: val } : g)
+                            }));
+                          }}
+                          className="w-full bg-[#151b2b] border border-gray-800 rounded-lg px-3 py-2 text-white text-xs outline-none focus:border-[#39FF14]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Price / Hr</label>
+                        <input
+                          type="number"
+                          min="1"
+                          required
+                          value={group.pricePerHour}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditVenueForm((c) => ({
+                              ...c,
+                              courtGroups: c.courtGroups.map((g, i) => i === idx ? { ...g, pricePerHour: val } : g)
+                            }));
+                          }}
+                          className="w-full bg-[#151b2b] border border-gray-800 rounded-lg px-3 py-2 text-white text-xs outline-none focus:border-[#39FF14]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Form Actions */}
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditVenueOpen(false);
+                    setEditingVenue(null);
+                  }}
+                  className="px-5 py-2.5 rounded-xl border border-gray-700 text-gray-300 hover:text-white text-xs font-bold transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editVenueLoading}
+                  className="bg-[#39FF14] text-black font-extrabold px-6 py-2.5 rounded-xl text-xs uppercase tracking-wider hover:bg-[#32e612] transition disabled:opacity-50 flex items-center gap-2 cursor-pointer shadow-lg shadow-[#39FF14]/20"
+                >
+                  {editVenueLoading ? 'Saving...' : 'Save Venue Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* VENUE DELETION REQUEST MODAL */}
+      {isDeletionModalOpen && selectedVenueForDeletion && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#151b2b] border border-gray-800 rounded-3xl w-full max-w-lg shadow-2xl p-6 md:p-8 space-y-6">
+            <div className="flex items-center justify-between border-b border-gray-800 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl text-red-400">
+                  <Trash2 size={22} />
+                </div>
+                <div>
+                  <h2 className="text-xl font-black text-white">Request Venue Deletion</h2>
+                  <p className="text-xs text-gray-400">{selectedVenueForDeletion.name}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setIsDeletionModalOpen(false);
+                  setSelectedVenueForDeletion(null);
+                }}
+                className="p-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white transition cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-2xl p-4 text-xs text-yellow-300/90 leading-relaxed flex items-start gap-3">
+              <AlertTriangle size={18} className="shrink-0 mt-0.5 text-yellow-400" />
+              <div>
+                <strong className="text-white block mb-1">Administrative Approval Required</strong>
+                PlayNow requires administrator review before any venue is removed. If approved, this turf will be deactivated from public bookings. All historical customer bookings and revenue records will be safely preserved.
+              </div>
+            </div>
+
+            {deletionModalError && (
+              <div className="bg-red-500/10 border border-red-500/30 text-red-400 rounded-xl p-3 text-xs flex items-center gap-2">
+                <AlertCircle size={14} className="shrink-0" />
+                <span>{deletionModalError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleDeletionSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-400 uppercase mb-2">
+                  Reason for Deletion *
+                </label>
+                <textarea
+                  required
+                  rows={4}
+                  placeholder="Please state why you want to delete or close this turf (e.g. permanent closure, lease ended, relocation)..."
+                  value={deletionReason}
+                  onChange={(e) => setDeletionReason(e.target.value)}
+                  className="w-full bg-[#0a0f1c] border border-gray-800 rounded-xl p-3.5 text-white text-sm focus:border-red-500 outline-none"
+                />
+                <p className="text-[11px] text-gray-500 mt-1">Minimum 5 characters required.</p>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDeletionModalOpen(false);
+                    setSelectedVenueForDeletion(null);
+                  }}
+                  className="px-5 py-2.5 rounded-xl border border-gray-700 text-gray-300 hover:text-white text-xs font-bold transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={deletionSubmitting}
+                  className="bg-red-600 hover:bg-red-500 text-white font-extrabold px-6 py-2.5 rounded-xl text-xs uppercase tracking-wider transition disabled:opacity-50 flex items-center gap-2 cursor-pointer shadow-lg shadow-red-900/30"
+                >
+                  {deletionSubmitting ? 'Submitting...' : 'Submit Deletion Request'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

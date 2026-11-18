@@ -283,7 +283,7 @@ const AdminPortal = () => {
   const { logout } = useAuth();
   const navigate = useNavigate();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  
+
   const handleLogout = () => {
     logout();
     navigate('/');
@@ -309,6 +309,11 @@ const AdminPortal = () => {
   const [ownerRequestsLoading, setOwnerRequestsLoading] = useState(false);
   const [ownerRequestMessage, setOwnerRequestMessage] = useState('');
   const [ownerRequestActionId, setOwnerRequestActionId] = useState('');
+  const [deletionRequests, setDeletionRequests] = useState([]);
+  const [deletionRequestsLoading, setDeletionRequestsLoading] = useState(false);
+  const [deletionRequestMessage, setDeletionRequestMessage] = useState('');
+  const [deletionRequestActionId, setDeletionRequestActionId] = useState('');
+  const [deletionStatusFilter, setDeletionStatusFilter] = useState('all');
   const [adminBookings, setAdminBookings] = useState([]);
   const [adminBookingsLoading, setAdminBookingsLoading] = useState(false);
   const [adminBookingsMessage, setAdminBookingsMessage] = useState('');
@@ -391,6 +396,125 @@ const AdminPortal = () => {
     }
   };
 
+  const fetchDeletionRequests = async (statusOverride) => {
+    setDeletionRequestsLoading(true);
+    setDeletionRequestMessage('');
+
+    const token = localStorage.getItem('playnow_token');
+    if (!token) {
+      setDeletionRequestMessage('Admin token not found. Please login again.');
+      setDeletionRequestsLoading(false);
+      return;
+    }
+
+    try {
+      const activeFilter = statusOverride !== undefined ? statusOverride : deletionStatusFilter;
+      const url = activeFilter && activeFilter !== 'all'
+        ? apiUrl(`/api/venue-deletion-requests?status=${activeFilter}`)
+        : apiUrl('/api/venue-deletion-requests');
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await readResponseBody(res);
+
+      if (!res.ok) {
+        setDeletionRequestMessage(getVenueErrorMessage(data, 'Failed to load deletion requests'));
+        return;
+      }
+
+      setDeletionRequests(Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.error('Deletion requests fetch error:', error);
+      setDeletionRequestMessage(`Unable to load deletion requests: ${error.message}`);
+    } finally {
+      setDeletionRequestsLoading(false);
+    }
+  };
+
+  const handleApproveDeletionRequest = async (requestId, venueName) => {
+    if (!window.confirm(`Are you sure you want to approve deletion of "${venueName || 'this venue'}"? This will deactivate the venue, cancel available slots, and prevent future bookings.`)) {
+      return;
+    }
+
+    const token = localStorage.getItem('playnow_token');
+    if (!token) {
+      setDeletionRequestMessage('Admin token not found. Please login again.');
+      return;
+    }
+
+    setDeletionRequestActionId(requestId);
+    setDeletionRequestMessage('');
+
+    try {
+      const res = await fetch(apiUrl(`/api/venue-deletion-requests/${requestId}/approve`), {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ adminResponse: 'Approved by administrator' }),
+      });
+      const data = await readResponseBody(res);
+
+      if (!res.ok) {
+        setDeletionRequestMessage(getVenueErrorMessage(data, 'Failed to approve deletion request'));
+        return;
+      }
+
+      setDeletionRequestMessage(`Venue deletion approved for "${venueName || 'venue'}". Venue deactivated.`);
+      fetchDeletionRequests();
+      fetchVenues();
+    } catch (error) {
+      console.error('Deletion request approve error:', error);
+      setDeletionRequestMessage(`Unable to approve deletion: ${error.message}`);
+    } finally {
+      setDeletionRequestActionId('');
+    }
+  };
+
+  const handleRejectDeletionRequest = async (requestId, venueName) => {
+    const rejectionReason = window.prompt(`Reason for rejecting deletion of "${venueName || 'this venue'}":`);
+    if (rejectionReason === null) return;
+    if (!rejectionReason.trim()) {
+      alert('A rejection reason is required to reject a deletion request.');
+      return;
+    }
+
+    const token = localStorage.getItem('playnow_token');
+    if (!token) {
+      setDeletionRequestMessage('Admin token not found. Please login again.');
+      return;
+    }
+
+    setDeletionRequestActionId(requestId);
+    setDeletionRequestMessage('');
+
+    try {
+      const res = await fetch(apiUrl(`/api/venue-deletion-requests/${requestId}/reject`), {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ rejectionReason: rejectionReason.trim() }),
+      });
+      const data = await readResponseBody(res);
+
+      if (!res.ok) {
+        setDeletionRequestMessage(getVenueErrorMessage(data, 'Failed to reject deletion request'));
+        return;
+      }
+
+      setDeletionRequestMessage(`Deletion request rejected for "${venueName || 'venue'}". Venue remains active.`);
+      fetchDeletionRequests();
+    } catch (error) {
+      console.error('Deletion request reject error:', error);
+      setDeletionRequestMessage(`Unable to reject deletion request: ${error.message}`);
+    } finally {
+      setDeletionRequestActionId('');
+    }
+  };
+
   const fetchAdminBookings = async () => {
     setAdminBookingsLoading(true);
     setAdminBookingsMessage('');
@@ -459,6 +583,9 @@ const AdminPortal = () => {
     }
     if (activeSection === 'owner-requests') {
       fetchOwnerRequests();
+    }
+    if (activeSection === 'venue-deletion-requests') {
+      fetchDeletionRequests();
     }
     if (activeSection === 'platform-bookings') {
       fetchAdminBookings();
@@ -1082,6 +1209,7 @@ const AdminPortal = () => {
 
   const navItems = [
     { id: 'owner-requests', label: 'Owner Requests', icon: Mail },
+    { id: 'venue-deletion-requests', label: 'Venue Deletion Requests', icon: Trash2 },
     { id: 'platform-bookings', label: 'Platform Bookings', icon: BarChart3 },
     { id: 'matches', label: 'Open Matches', icon: Trophy },
     { id: 'users', label: 'Manage Users', icon: Users, comingSoon: true },
@@ -1243,7 +1371,7 @@ const AdminPortal = () => {
       {/* Mobile Sidebar Overlay */}
       <AnimatePresence>
         {isSidebarOpen && (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -1269,10 +1397,10 @@ const AdminPortal = () => {
             <X size={20} />
           </button>
         </div>
-        
+
         <nav className="space-y-1 flex-1">
           {navItems.map(item => (
-            <button 
+            <button
               key={item.id}
               onClick={() => {
                 setActiveSection(item.id);
@@ -1291,7 +1419,7 @@ const AdminPortal = () => {
         </nav>
 
         <div className="pt-6 border-t border-gray-800">
-          <button 
+          <button
             onClick={handleLogout}
             className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold text-red-500 hover:bg-red-500/10 transition"
           >
@@ -1308,7 +1436,7 @@ const AdminPortal = () => {
             <Shield className="text-[#39FF14]" size={20} />
             <span className="font-bold text-sm tracking-tight">ADMIN PANEL</span>
           </div>
-          <button 
+          <button
             onClick={() => setIsSidebarOpen(true)}
             className="p-2 bg-gray-800 rounded-lg text-white"
           >
@@ -1331,6 +1459,7 @@ const AdminPortal = () => {
                 onClick={() => {
                   if (activeSection === 'venues') fetchVenues();
                   if (activeSection === 'owner-requests') fetchOwnerRequests();
+                  if (activeSection === 'venue-deletion-requests') fetchDeletionRequests();
                   if (activeSection === 'platform-bookings') fetchAdminBookings();
                   if (activeSection === 'matches') fetchAdminMatches();
                 }}
@@ -1363,11 +1492,11 @@ const AdminPortal = () => {
               ) : (
                 <div className="grid grid-cols-1 gap-4">
                   {ownerRequests.map((request) => (
-                    <motion.div 
+                    <motion.div
                       layout
                       initial={{ opacity: 0, x: -20 }}
                       animate={{ opacity: 1, x: 0 }}
-                      key={request._id} 
+                      key={request._id}
                       className="bg-[#151b2b] border border-gray-800 rounded-2xl p-4 md:p-6 flex flex-col xl:flex-row xl:items-start justify-between gap-5"
                     >
                       <div className="flex items-start gap-4 min-w-0">
@@ -1399,16 +1528,16 @@ const AdminPortal = () => {
                           )}
                         </div>
                       </div>
-                      
+
                       <div className="flex items-center gap-2 md:gap-3 xl:ml-0">
-                        <button 
+                        <button
                           onClick={() => handleRejectOwnerRequest(request._id)}
                           disabled={ownerRequestActionId === request._id}
                           className="px-3 md:px-4 py-2 bg-red-500/10 text-red-500 rounded-xl text-xs md:text-sm font-bold hover:bg-red-500 hover:text-white transition disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           {ownerRequestActionId === request._id ? 'Working...' : 'Reject'}
                         </button>
-                        <button 
+                        <button
                           onClick={() => handleApproveOwnerRequest(request._id)}
                           disabled={ownerRequestActionId === request._id}
                           className="px-3 md:px-4 py-2 bg-[#39FF14] text-black rounded-xl text-xs md:text-sm font-bold hover:bg-[#32E612] transition disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1416,6 +1545,131 @@ const AdminPortal = () => {
                           {ownerRequestActionId === request._id ? 'Working...' : 'Approve'}
                         </button>
                       </div>
+                    </motion.div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeSection === 'venue-deletion-requests' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {['all', 'pending', 'approved', 'rejected'].map((status) => (
+                    <button
+                      key={status}
+                      onClick={() => {
+                        setDeletionStatusFilter(status);
+                        fetchDeletionRequests(status);
+                      }}
+                      className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition ${deletionStatusFilter === status ? 'bg-[#39FF14] text-black shadow-lg shadow-[#39FF14]/20' : 'bg-[#151b2b] text-gray-400 hover:text-white border border-gray-800'}`}
+                    >
+                      {status}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {deletionRequestMessage && (
+                <div className={`rounded-xl px-4 py-3 text-sm border ${deletionRequestMessage.toLowerCase().includes('failed') || deletionRequestMessage.toLowerCase().includes('unable') || deletionRequestMessage.toLowerCase().includes('rejected') ? 'bg-red-500/10 border-red-500/40 text-red-400' : 'bg-[#39FF14]/10 border-[#39FF14]/40 text-[#39FF14]'}`}>
+                  {deletionRequestMessage}
+                </div>
+              )}
+
+              {deletionRequestsLoading ? (
+                <div className="bg-[#151b2b] border border-gray-800 rounded-3xl p-12 text-center">
+                  <div className="w-10 h-10 border-4 border-[#39FF14]/20 border-t-[#39FF14] rounded-full animate-spin mx-auto mb-4" />
+                  <h3 className="text-xl font-bold text-gray-400">Loading deletion requests...</h3>
+                </div>
+              ) : deletionRequests.length === 0 ? (
+                <div className="bg-[#151b2b] border border-gray-800 rounded-3xl p-12 text-center">
+                  <Trash2 size={48} className="text-gray-600 mx-auto mb-4" />
+                  <h3 className="text-xl font-bold text-gray-400">No {deletionStatusFilter !== 'all' ? deletionStatusFilter : ''} deletion requests</h3>
+                  <p className="text-sm text-gray-500 mt-2">Owner-submitted venue deletion requests will appear here for review.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4">
+                  {deletionRequests.map((request) => (
+                    <motion.div
+                      layout
+                      initial={{ opacity: 0, x: -20 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      key={request._id}
+                      className="bg-[#151b2b] border border-gray-800 rounded-2xl p-4 md:p-6 flex flex-col xl:flex-row xl:items-start justify-between gap-5"
+                    >
+                      <div className="flex items-start gap-4 min-w-0">
+                        <div className={`w-10 h-10 md:w-12 md:h-12 rounded-xl flex items-center justify-center shrink-0 ${request.status === 'approved' ? 'bg-red-500/10 text-red-400' : request.status === 'rejected' ? 'bg-gray-800 text-gray-400' : 'bg-yellow-500/10 text-yellow-400'}`}>
+                          <Trash2 size={20} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <h4 className="font-bold text-base md:text-lg text-white">
+                              {request.venueName || request.venueId?.name || 'Venue Name'}
+                            </h4>
+                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${request.status === 'approved' ? 'bg-red-500/10 text-red-400 border border-red-500/30' : request.status === 'rejected' ? 'bg-gray-800 text-gray-400 border border-gray-700' : 'bg-yellow-500/10 text-yellow-400 border border-yellow-500/30'}`}>
+                              {request.status}
+                            </span>
+                            {request.venueId?.venueCode && (
+                              <span className="text-xs text-gray-500 font-mono">
+                                ({request.venueId.venueCode})
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="text-sm text-gray-400 mt-1">
+                            {request.venueId?.address || request.venueId?.location || 'Address on file'}
+                          </p>
+
+                          <div className="mt-3 p-3 bg-black/40 border border-gray-800/80 rounded-xl">
+                            <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">Reason for Deletion:</p>
+                            <p className="text-sm text-gray-200 leading-relaxed italic">&ldquo;{request.reason}&rdquo;</p>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2 text-xs text-gray-500 mt-4">
+                            <span><strong className="text-gray-300">Owner Name:</strong> {request.ownerId?.name || 'Unknown'}</span>
+                            <span><strong className="text-gray-300">Owner Phone:</strong> {request.ownerId?.phone || 'Not available'}</span>
+                            <span><strong className="text-gray-300">Owner ID:</strong> {request.ownerId?.playNowId || 'N/A'}</span>
+                            <span><strong className="text-gray-300">Requested:</strong> {formatRequestDate(request.createdAt)}</span>
+                            {request.reviewedAt && (
+                              <span><strong className="text-gray-300">Reviewed:</strong> {formatRequestDate(request.reviewedAt)}</span>
+                            )}
+                            {request.reviewedBy && (
+                              <span><strong className="text-gray-300">Reviewed By:</strong> {request.reviewedBy?.name || 'Admin'}</span>
+                            )}
+                          </div>
+
+                          {request.rejectionReason && (
+                            <div className="mt-3 p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-xs text-red-400">
+                              <strong>Rejection Feedback:</strong> {request.rejectionReason}
+                            </div>
+                          )}
+                          {request.adminResponse && request.status === 'approved' && (
+                            <div className="mt-3 p-3 bg-green-500/10 border border-green-500/20 rounded-xl text-xs text-green-400">
+                              <strong>Admin Note:</strong> {request.adminResponse}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {request.status === 'pending' && (
+                        <div className="flex items-center gap-2 md:gap-3 xl:ml-0 shrink-0">
+                          <button
+                            onClick={() => handleRejectDeletionRequest(request._id, request.venueName || request.venueId?.name)}
+                            disabled={deletionRequestActionId === request._id}
+                            className="px-3 md:px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl text-xs md:text-sm font-bold transition disabled:opacity-50 disabled:cursor-not-allowed border border-gray-700"
+                          >
+                            {deletionRequestActionId === request._id ? 'Processing...' : 'Reject Request'}
+                          </button>
+                          <button
+                            onClick={() => handleApproveDeletionRequest(request._id, request.venueName || request.venueId?.name)}
+                            disabled={deletionRequestActionId === request._id}
+                            className="px-3 md:px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs md:text-sm font-bold transition disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-red-900/30"
+                          >
+                            {deletionRequestActionId === request._id ? 'Processing...' : 'Approve Deletion'}
+                          </button>
+                        </div>
+                      )}
                     </motion.div>
                   ))}
                 </div>
@@ -3045,7 +3299,7 @@ const AdminPortal = () => {
             </div>
           )}
 
-          {activeSection !== 'owner-requests' && activeSection !== 'platform-bookings' && activeSection !== 'venues' && activeSection !== 'recurring-blocks' && activeSection !== 'notification-metrics' && activeSection !== 'matches' && (
+          {activeSection !== 'owner-requests' && activeSection !== 'venue-deletion-requests' && activeSection !== 'platform-bookings' && activeSection !== 'venues' && activeSection !== 'recurring-blocks' && activeSection !== 'notification-metrics' && activeSection !== 'matches' && (
             <div className="bg-[#151b2b] border border-gray-800 rounded-3xl p-8 md:p-12 text-center opacity-50">
               <AlertTriangle size={48} className="text-yellow-500 mx-auto mb-4" />
               <h3 className="text-xl font-bold">Coming Soon</h3>
