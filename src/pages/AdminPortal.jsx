@@ -2970,6 +2970,7 @@ const AdminPortal = () => {
                     { label: 'Open (Joinable)', value: 'open' },
                     { label: 'Full', value: 'full' },
                     { label: 'Started', value: 'started' },
+                    { label: 'Completed', value: 'completed' },
                     { label: 'Cancelled', value: 'cancelled' }
                   ].map((filter) => (
                     <button
@@ -3058,6 +3059,8 @@ const AdminPortal = () => {
                                     ? 'bg-blue-500/10 text-blue-400 border border-blue-500/30'
                                     : match.status === 'started'
                                     ? 'bg-orange-500/10 text-orange-400 border border-orange-500/30'
+                                    : match.status === 'completed'
+                                    ? 'bg-gray-500/10 text-gray-400 border border-gray-500/30'
                                     : 'bg-red-500/10 text-red-400 border border-red-500/30'
                                 }`}>
                                   {match.status}
@@ -3066,9 +3069,11 @@ const AdminPortal = () => {
                               <td className="p-4 align-top text-right">
                                 <div className="flex items-center justify-end gap-2">
                                   <button
+                                    type="button"
                                     onClick={() => setSelectedMatchDetail(match)}
-                                    className="p-2 bg-gray-800 text-gray-300 hover:text-white rounded-lg transition hover:bg-gray-700 title='View Details'"
+                                    className="p-2 bg-gray-800 text-gray-300 hover:text-white rounded-lg transition hover:bg-gray-700"
                                     title="View Details"
+                                    aria-label="View match details"
                                   >
                                     <Eye size={16} />
                                   </button>
@@ -3089,9 +3094,11 @@ const AdminPortal = () => {
                                     </button>
                                   )}
                                   <button
+                                    type="button"
                                     onClick={() => setMatchActionConfirm({ type: 'delete', match })}
                                     className="p-2 bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white rounded-lg transition border border-red-500/20"
                                     title="Permanently Delete"
+                                    aria-label="Permanently delete match"
                                   >
                                     <Trash2 size={16} />
                                   </button>

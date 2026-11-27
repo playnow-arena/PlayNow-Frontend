@@ -292,6 +292,7 @@ const Auth = () => {
                 />
                 <button
                   type="button"
+                  aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowLoginPassword(!showLoginPassword)}
                   className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white transition-colors"
                 >
@@ -425,6 +426,7 @@ const Auth = () => {
                 />
                 <button
                   type="button"
+                  aria-label={showRegPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowRegPassword(!showRegPassword)}
                   className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white transition-colors"
                 >
@@ -447,6 +449,7 @@ const Auth = () => {
                 />
                 <button
                   type="button"
+                  aria-label={showRegConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
                   onClick={() => setShowRegConfirmPassword(!showRegConfirmPassword)}
                   className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white transition-colors"
                 >

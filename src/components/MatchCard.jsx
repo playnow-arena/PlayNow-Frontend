@@ -114,7 +114,12 @@ const MatchCard = ({ match, onJoined }) => {
             <p className="text-xs text-gray-400">Host • {match.sport}</p>
           </div>
         </div>
-        <button onClick={copyToClipboard} className="text-gray-400 hover:text-white transition">
+        <button
+          type="button"
+          onClick={copyToClipboard}
+          aria-label={copied ? 'Match link copied' : 'Copy match link'}
+          className="text-gray-400 hover:text-white transition p-1"
+        >
           {copied ? <Check size={18} className="text-[#39FF14]" /> : <Share2 size={18} />}
         </button>
       </div>
@@ -185,6 +190,11 @@ const MatchCard = ({ match, onJoined }) => {
       {match.status === 'started' && (
         <div className="w-full text-center text-xs font-bold text-orange-400 py-1">
           Match Started
+        </div>
+      )}
+      {match.status === 'completed' && (
+        <div className="w-full text-center text-xs font-bold text-gray-400 py-1">
+          Match Completed
         </div>
       )}
 

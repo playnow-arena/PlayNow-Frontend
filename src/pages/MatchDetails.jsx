@@ -14,6 +14,8 @@ const MatchDetails = () => {
   const [joining, setJoining] = useState(false);
   const [joinMessage, setJoinMessage] = useState('');
   const [joinError, setJoinError] = useState('');
+  const [completing, setCompleting] = useState(false);
+  const [completeMessage, setCompleteMessage] = useState('');
 
   useEffect(() => {
     const fetchMatch = async () => {
@@ -29,6 +31,33 @@ const MatchDetails = () => {
     };
     fetchMatch();
   }, [id]);
+
+  const handleComplete = async () => {
+    if (!window.confirm('Mark this match as completed? This cannot be undone.')) return;
+    setCompleting(true);
+    setCompleteMessage('');
+    try {
+      const token = localStorage.getItem('playnow_token') || localStorage.getItem('token');
+      const res = await fetch(`${API_BASE_URL}/api/matches/${id}/complete`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setCompleteMessage(data.message || 'Failed to complete match.');
+      } else {
+        setMatch(data.match);
+        setCompleteMessage('Match marked as completed.');
+      }
+    } catch {
+      setCompleteMessage('Network error. Please try again.');
+    } finally {
+      setCompleting(false);
+    }
+  };
 
   const handleJoin = async () => {
     setJoining(true);
@@ -196,6 +225,30 @@ const MatchDetails = () => {
         {match.status === 'started' && (
           <div className="w-full text-center text-sm font-bold text-orange-400 py-3 border border-orange-400/30 rounded-xl">
             This match has already started
+          </div>
+        )}
+
+        {/* Complete Match button — host only, only when started */}
+        {match.status === 'started' && isHost && (
+          <button
+            onClick={handleComplete}
+            disabled={completing}
+            className="w-full flex items-center justify-center gap-2 bg-gray-700 text-white font-bold py-3 rounded-xl hover:bg-gray-600 transition disabled:opacity-60 mt-2"
+          >
+            {completing ? <Loader2 size={18} className="animate-spin" /> : null}
+            {completing ? 'Completing...' : '✓ Complete Match'}
+          </button>
+        )}
+
+        {completeMessage && (
+          <p className={`text-center text-sm font-bold py-2 ${completeMessage.includes('completed') ? 'text-[#39FF14]' : 'text-red-400'}`}>
+            {completeMessage}
+          </p>
+        )}
+
+        {match.status === 'completed' && (
+          <div className="w-full text-center text-sm font-bold text-gray-400 py-3 border border-gray-700 rounded-xl">
+            Match Completed
           </div>
         )}
 

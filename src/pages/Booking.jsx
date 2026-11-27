@@ -66,6 +66,7 @@ const Booking = () => {
   const [paymentType, setPaymentType] = useState('full'); // full or advance
   const [paymentStep, setPaymentStep] = useState(1); // 1: summary, 2: processing, 3: success
   const [bookingDetails, setBookingDetails] = useState(null);
+  const [paymentError, setPaymentError] = useState('');
   const bookingConfirmedRef = useRef(false);
 
   const slotTotal = selectedSlots.reduce((sum, slot) => sum + Number(slot.price || venue?.pricePerHour || 400), 0);
@@ -126,6 +127,7 @@ const Booking = () => {
   }, [selectedSlots, venue, navigate]);
 
   const handlePayment = async () => {
+    setPaymentError('');
     setPaymentStep(2);
     
     try {
@@ -146,7 +148,7 @@ const Booking = () => {
 
       const order = await orderRes.json();
       if (!orderRes.ok) {
-        alert(order.message || 'Unable to start payment');
+        setPaymentError(order.message || 'Unable to start payment');
         setPaymentStep(1);
         return;
       }
@@ -195,7 +197,7 @@ const Booking = () => {
             setPaymentStep(3);
           } catch (verificationError) {
             console.error('Payment verification failed:', verificationError);
-            alert(verificationError.message || 'Payment verification failed');
+            setPaymentError(verificationError.message || 'Payment verification failed');
             setPaymentStep(1);
           }
         }
@@ -203,14 +205,14 @@ const Booking = () => {
 
       razorpay.on('payment.failed', (response) => {
         console.error('Razorpay payment failed:', response.error);
-        alert(response.error?.description || 'Payment failed. No booking was created.');
+        setPaymentError(response.error?.description || 'Payment failed. No booking was created.');
         setPaymentStep(1);
       });
 
       razorpay.open();
     } catch (error) {
       console.error('Payment processing failed:', error);
-      alert(error.message || 'Unable to process payment');
+      setPaymentError(error.message || 'Unable to process payment');
       setPaymentStep(1);
     }
   };
@@ -376,16 +378,16 @@ const Booking = () => {
             </h2>
             
             <div className="space-y-4">
-              <label className={`flex items-center p-4 rounded-xl border transition-all cursor-pointer ${paymentType === 'full' ? 'border-primary bg-primary/5' : 'border-border bg-bg'}`}>
-                <input type="radio" name="paymentType" value="full" checked={paymentType === 'full'} onChange={() => setPaymentType('full')} className="hidden" />
+              <label className={`flex items-center p-4 rounded-xl border transition-all cursor-pointer focus-within:ring-2 focus-within:ring-primary/50 ${paymentType === 'full' ? 'border-primary bg-primary/5' : 'border-border bg-bg'}`}>
+                <input type="radio" name="paymentType" value="full" checked={paymentType === 'full'} onChange={() => setPaymentType('full')} className="sr-only" />
                 <div className="flex-1">
                   <div className="font-black text-xs uppercase tracking-wider text-white">Pay in Full</div>
                 </div>
                 <div className="font-black text-sm text-primary">{formatCurrency(totalAmount)}</div>
               </label>
 
-              <label className={`flex items-center p-4 rounded-xl border transition-all cursor-pointer ${paymentType === 'advance' ? 'border-primary bg-primary/5' : 'border-border bg-bg'}`}>
-                <input type="radio" name="paymentType" value="advance" checked={paymentType === 'advance'} onChange={() => setPaymentType('advance')} className="hidden" />
+              <label className={`flex items-center p-4 rounded-xl border transition-all cursor-pointer focus-within:ring-2 focus-within:ring-primary/50 ${paymentType === 'advance' ? 'border-primary bg-primary/5' : 'border-border bg-bg'}`}>
+                <input type="radio" name="paymentType" value="advance" checked={paymentType === 'advance'} onChange={() => setPaymentType('advance')} className="sr-only" />
                 <div className="flex-1">
                   <div className="font-black text-xs uppercase tracking-wider text-white">Pay Advance</div>
                   <div className="text-[9px] text-text-sub font-bold mt-0.5">₹100/slot to lock</div>
@@ -414,6 +416,11 @@ const Booking = () => {
                  <span className="text-primary">{formatCurrency(amountToPay)}</span>
                </div>
             </div>
+            {paymentError && (
+              <div className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-400 text-center">
+                {paymentError}
+              </div>
+            )}
             <button onClick={handlePayment} className="w-full btn-primary flex items-center justify-center">
               <ShieldCheck size={18} className="mr-2" /> Pay {formatCurrency(amountToPay)} Securely
             </button>

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
-import { MapPin, RefreshCw, BarChart3, CalendarDays, Wallet, TrendingUp, Plus, Trash2, Edit3, Clock, AlertTriangle, AlertCircle, CheckCircle2, X, ExternalLink, ShieldCheck } from 'lucide-react';
+import { MapPin, RefreshCw, BarChart3, CalendarDays, Wallet, TrendingUp, Plus, Trash2, Edit3, Clock, AlertTriangle, AlertCircle, CheckCircle2, X, ExternalLink, ShieldCheck, XCircle } from 'lucide-react';
 import { formatSportTypes } from '../utils/sports';
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend } from 'chart.js';
 import { Bar } from 'react-chartjs-2';
@@ -143,6 +143,31 @@ const canCollectBalance = (booking) => (
   booking?.paymentStatus !== 'completed'
 );
 
+const getSlotStartDateTime = (slot) => {
+  if (!slot?.date || !slot?.startTime) return null;
+  const slotDate = new Date(slot.date);
+  const [hours = '0', minutes = '0'] = String(slot.startTime).split(':').map(Number);
+  if (Number.isNaN(slotDate.getTime()) || Number.isNaN(hours) || Number.isNaN(minutes)) return null;
+  slotDate.setHours(hours, minutes, 0, 0);
+  return slotDate;
+};
+
+const canOwnerCancelBooking = (booking) => {
+  if (booking?.bookingStatus !== 'confirmed') return false;
+  const slots = booking?.slotIds || [];
+  if (slots.length === 0) return false;
+  const startTimes = slots
+    .map(getSlotStartDateTime)
+    .filter(Boolean)
+    .sort((a, b) => a - b);
+  if (startTimes.length === 0) return false;
+  return startTimes[0] > new Date();
+};
+
+const canOwnerDeleteBooking = (booking) => (
+  booking?.bookingStatus === 'completed'
+);
+
 const formatRuleDays = (days = []) => dayOptions
   .filter((day) => days.includes(day.value))
   .map((day) => day.label)
@@ -215,6 +240,10 @@ const OwnerDashboard = () => {
     search: '',
     status: '',
   });
+  const [bookingMessage, setBookingMessage] = useState('');
+  const [bookingActionModal, setBookingActionModal] = useState(null);
+  const [bookingActionLoading, setBookingActionLoading] = useState(false);
+  const [bookingActionError, setBookingActionError] = useState('');
 
   const [collectionMethods, setCollectionMethods] = useState({});
   const [collectionLoadingId, setCollectionLoadingId] = useState('');
@@ -533,6 +562,81 @@ const OwnerDashboard = () => {
       setCollectionMessage('Unable to collect balance. Please try again.');
     } finally {
       setCollectionLoadingId('');
+    }
+  };
+
+  const handleConfirmCancelBooking = async () => {
+    if (!bookingActionModal || bookingActionModal.type !== 'cancel' || bookingActionLoading) return;
+    const booking = bookingActionModal.booking;
+    const bookingId = getBookingId(booking);
+
+    setBookingActionLoading(true);
+    setBookingActionError('');
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/bookings/${bookingId}/cancel`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders(),
+        },
+      });
+      const data = await readBody(res);
+
+      if (!res.ok) {
+        setBookingActionError(data.message || 'Unable to cancel booking');
+        return;
+      }
+
+      const updatedBooking = data.booking || { ...booking, bookingStatus: 'cancelled' };
+      setBookings((current) => current.map((item) => (
+        getBookingId(item) === bookingId ? { ...item, ...updatedBooking } : item
+      )));
+
+      setBookingMessage(`Booking #${getBookingDisplayId(booking)} cancelled successfully.`);
+      setBookingActionModal(null);
+      loadDashboard();
+    } catch (err) {
+      console.error('Owner cancel booking error:', err);
+      setBookingActionError(err.message || 'Unable to cancel booking. Please try again.');
+    } finally {
+      setBookingActionLoading(false);
+    }
+  };
+
+  const handleConfirmDeleteBooking = async () => {
+    if (!bookingActionModal || bookingActionModal.type !== 'delete' || bookingActionLoading) return;
+    const booking = bookingActionModal.booking;
+    const bookingId = getBookingId(booking);
+
+    setBookingActionLoading(true);
+    setBookingActionError('');
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/bookings/${bookingId}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders(),
+        },
+      });
+      const data = await readBody(res);
+
+      if (!res.ok) {
+        setBookingActionError(data.message || 'Unable to delete booking');
+        return;
+      }
+
+      setBookings((current) => current.filter((item) => getBookingId(item) !== bookingId));
+
+      setBookingMessage(`Booking #${getBookingDisplayId(booking)} deleted permanently.`);
+      setBookingActionModal(null);
+      loadDashboard();
+    } catch (err) {
+      console.error('Owner delete booking error:', err);
+      setBookingActionError(err.message || 'Unable to delete booking. Please try again.');
+    } finally {
+      setBookingActionLoading(false);
     }
   };
 
@@ -1133,7 +1237,7 @@ const OwnerDashboard = () => {
                 <th className="p-4">Slot</th>
                 <th className="p-4">Payment</th>
                 <th className="p-4">Status</th>
-                {includeCollectAction && <th className="p-4 text-right">Action</th>}
+                <th className="p-4 text-right">Action</th>
               </tr>
             </thead>
             <tbody>
@@ -1163,7 +1267,7 @@ const OwnerDashboard = () => {
                       <p className="text-xs font-black uppercase text-gray-300">{booking.bookingStatus || 'unknown'}</p>
                       <p className="text-xs text-gray-500 mt-1">{booking.paymentStatus || 'payment unknown'}</p>
                     </td>
-                    {includeCollectAction && (
+                    {includeCollectAction ? (
                       <td className="p-4 text-right">
                         {canCollectBalance(booking) ? (
                           <div className="flex flex-col sm:flex-row gap-2 justify-end">
@@ -1187,6 +1291,40 @@ const OwnerDashboard = () => {
                         ) : (
                           <span className="text-xs text-gray-500 font-bold uppercase">No balance due</span>
                         )}
+                      </td>
+                    ) : (
+                      <td className="p-4 text-right">
+                        <div className="flex flex-wrap gap-2 justify-end items-center">
+                          {canOwnerCancelBooking(booking) && (
+                            <button
+                              onClick={() => {
+                                setBookingActionError('');
+                                setBookingActionModal({ type: 'cancel', booking });
+                              }}
+                              className="px-3 py-1.5 rounded-xl border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                              title="Cancel Booking"
+                            >
+                              <XCircle size={14} />
+                              Cancel Booking
+                            </button>
+                          )}
+                          {canOwnerDeleteBooking(booking) && (
+                            <button
+                              onClick={() => {
+                                setBookingActionError('');
+                                setBookingActionModal({ type: 'delete', booking });
+                              }}
+                              className="px-3 py-1.5 rounded-xl border border-gray-700 hover:border-red-500/40 bg-gray-800 hover:bg-red-500/10 text-gray-300 hover:text-red-400 text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                              title="Delete Completed Booking"
+                            >
+                              <Trash2 size={14} />
+                              Delete Booking
+                            </button>
+                          )}
+                          {!canOwnerCancelBooking(booking) && !canOwnerDeleteBooking(booking) && (
+                            <span className="text-xs text-gray-600 font-semibold">—</span>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>
@@ -1556,6 +1694,11 @@ const OwnerDashboard = () => {
               </select>
             </div>
           </div>
+          {bookingMessage && (
+            <div className={`rounded-xl px-4 py-3 text-sm border ${bookingMessage.toLowerCase().includes('successfully') || bookingMessage.toLowerCase().includes('permanently') ? 'bg-[#39FF14]/10 border-[#39FF14]/40 text-[#39FF14]' : 'bg-red-500/10 border-red-500/40 text-red-400'}`}>
+              {bookingMessage}
+            </div>
+          )}
           {renderBookingList(filteredBookings)}
         </section>
       )}
@@ -2807,6 +2950,130 @@ const OwnerDashboard = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* BOOKING ACTION CONFIRMATION MODAL (CANCEL / DELETE) */}
+      {bookingActionModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#151b2b] border border-gray-800 rounded-3xl w-full max-w-lg shadow-2xl p-6 md:p-8 space-y-6">
+            <div className="flex items-center justify-between border-b border-gray-800 pb-4">
+              <div className="flex items-center gap-3">
+                <div className={`p-2.5 rounded-xl border ${
+                  bookingActionModal.type === 'delete'
+                    ? 'bg-red-500/10 border-red-500/20 text-red-400'
+                    : 'bg-yellow-500/10 border-yellow-500/20 text-yellow-400'
+                }`}>
+                  {bookingActionModal.type === 'delete' ? <Trash2 size={22} /> : <AlertTriangle size={22} />}
+                </div>
+                <div>
+                  <h2 className="text-xl font-black text-white">
+                    {bookingActionModal.type === 'delete' ? 'Delete Completed Booking' : 'Cancel Booking'}
+                  </h2>
+                  <p className="text-xs text-gray-400 font-mono">
+                    #{getBookingDisplayId(bookingActionModal.booking)}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  if (!bookingActionLoading) {
+                    setBookingActionModal(null);
+                    setBookingActionError('');
+                  }
+                }}
+                disabled={bookingActionLoading}
+                className="p-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white transition cursor-pointer disabled:opacity-50"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Booking Details Summary */}
+            <div className="bg-[#0a0f1c] border border-gray-800/80 rounded-2xl p-4 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-gray-500">Venue:</span>
+                <span className="font-bold text-white">{bookingActionModal.booking.venueId?.name || 'Venue unavailable'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Player:</span>
+                <span className="font-bold text-gray-200">
+                  {bookingActionModal.booking.userId?.name || 'Guest'}
+                  {bookingActionModal.booking.userId?.phone ? ` (${bookingActionModal.booking.userId.phone})` : ''}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Date & Time:</span>
+                <span className="font-bold text-gray-300">
+                  {formatDate(bookingActionModal.booking.slotIds?.[0]?.date)} • {bookingActionModal.booking.slotIds?.map(formatSlotRange).join(', ') || 'Time unavailable'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Total / Paid:</span>
+                <span className="font-bold text-gray-300">
+                  {formatCurrency(bookingActionModal.booking.totalAmount)} / <span className="text-[#39FF14]">{formatCurrency(bookingActionModal.booking.paidAmount)}</span>
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Status:</span>
+                <span className="font-bold uppercase text-gray-300">{bookingActionModal.booking.bookingStatus}</span>
+              </div>
+            </div>
+
+            {/* Explanation / Warning Notice */}
+            {bookingActionModal.type === 'delete' ? (
+              <div className="bg-red-500/10 border border-red-500/20 rounded-2xl p-4 text-xs text-red-300/90 leading-relaxed flex items-start gap-3">
+                <AlertCircle size={18} className="shrink-0 mt-0.5 text-red-400" />
+                <div>
+                  <strong className="text-white block mb-1">Permanent Deletion Warning</strong>
+                  This completed booking record will be permanently deleted from the database. This action cannot be undone. Associated historical slot records will remain intact.
+                </div>
+              </div>
+            ) : (
+              <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-2xl p-4 text-xs text-yellow-300/90 leading-relaxed flex items-start gap-3">
+                <AlertTriangle size={18} className="shrink-0 mt-0.5 text-yellow-400" />
+                <div>
+                  <strong className="text-white block mb-1">Cancellation Confirmation</strong>
+                  Cancelling this booking will release all reserved slots back to available status, notify the player, and process any applicable refund according to business cancellation rules.
+                </div>
+              </div>
+            )}
+
+            {bookingActionError && (
+              <div className="bg-red-500/10 border border-red-500/30 text-red-400 rounded-xl p-3 text-xs flex items-center gap-2">
+                <AlertCircle size={14} className="shrink-0" />
+                <span>{bookingActionError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setBookingActionModal(null);
+                  setBookingActionError('');
+                }}
+                disabled={bookingActionLoading}
+                className="px-5 py-2.5 rounded-xl border border-gray-700 text-gray-300 hover:text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                {bookingActionModal.type === 'delete' ? 'Cancel' : 'Keep Booking'}
+              </button>
+              <button
+                type="button"
+                onClick={bookingActionModal.type === 'delete' ? handleConfirmDeleteBooking : handleConfirmCancelBooking}
+                disabled={bookingActionLoading}
+                className={`font-extrabold px-6 py-2.5 rounded-xl text-xs uppercase tracking-wider transition disabled:opacity-50 flex items-center gap-2 cursor-pointer shadow-lg ${
+                  bookingActionModal.type === 'delete'
+                    ? 'bg-red-600 hover:bg-red-500 text-white shadow-red-900/30'
+                    : 'bg-red-600 hover:bg-red-500 text-white shadow-red-900/30'
+                }`}
+              >
+                {bookingActionLoading
+                  ? (bookingActionModal.type === 'delete' ? 'Deleting...' : 'Cancelling...')
+                  : (bookingActionModal.type === 'delete' ? 'Delete Permanently' : 'Confirm Cancel')}
+              </button>
+            </div>
           </div>
         </div>
       )}

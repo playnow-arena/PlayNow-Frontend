@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Users, MapPin, Calendar, Clock, DollarSign, Phone, CheckCircle2, ArrowRight, Copy, Check } from 'lucide-react';
+import { Users, MapPin, Calendar, Clock, DollarSign, Phone, CheckCircle2, ArrowRight, Copy, Check, Loader2 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { generateMatchId, createMatchLink } from '../utils/matchLink';
 import { normalizeSportName } from '../utils/sports';
@@ -26,6 +26,8 @@ const HostMatch = () => {
     contactPhone: '',
   });
   const [phoneError, setPhoneError] = useState('');
+  const [submitError, setSubmitError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [matchLink, setMatchLink] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -50,11 +52,12 @@ const HostMatch = () => {
     if (step < 3) {
       setStep(step + 1);
     } else {
+      setSubmitError('');
+      setSubmitting(true);
       try {
         const token = localStorage.getItem('playnow_token');
 
         if (!token) {
-          alert('Please log in to host a match.');
           navigate('/login');
           return;
         }
@@ -71,19 +74,18 @@ const HostMatch = () => {
         const data = await res.json();
 
         if (!res.ok) {
-          alert(data.message || 'Failed to host match');
+          setSubmitError(data.message || 'Failed to host match. Please try again.');
           return;
         }
-
-        console.log('Match created:', data);
 
         const matchId = generateMatchId();
         setMatchLink(`playnow.app${createMatchLink(matchId)}`);
 
         setStep(4);
-      } catch (err) {
-        console.error('Host Match Error:', err);
-        alert(err.message || 'Server error while hosting match');
+      } catch {
+        setSubmitError('Network error. Please check your connection and try again.');
+      } finally {
+        setSubmitting(false);
       }
     }
   };
@@ -286,10 +288,19 @@ const HostMatch = () => {
                 Back
               </button>
             )}
-            <button type="submit" className="w-full flex-1 bg-[#39FF14] text-black font-bold py-3 rounded-xl hover:bg-[#32E612] transition flex justify-center items-center shadow-[0_0_15px_rgba(57,255,20,0.3)]">
-              {step === 3 ? 'Publish Match' : 'Next'} <ArrowRight size={18} className="ml-2" />
+            <button type="submit" disabled={submitting} className="w-full flex-1 bg-[#39FF14] disabled:opacity-60 text-black font-bold py-3 rounded-xl hover:bg-[#32E612] transition flex justify-center items-center shadow-[0_0_15px_rgba(57,255,20,0.3)] disabled:cursor-not-allowed">
+              {submitting ? (
+                <><Loader2 size={18} className="animate-spin mr-2" /> Publishing...</>
+              ) : (
+                <>{step === 3 ? 'Publish Match' : 'Next'} <ArrowRight size={18} className="ml-2" /></>
+              )}
             </button>
           </div>
+          {submitError && (
+            <p className="mt-4 text-sm text-red-400 text-center bg-red-500/10 border border-red-500/30 rounded-xl py-3 px-4">
+              {submitError}
+            </p>
+          )}
         </form>
       </motion.div>
     </div>

@@ -24,13 +24,16 @@ const Navbar = () => {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
-  const dropdownRef = useRef(null);
+  const desktopDropdownRef = useRef(null);
+  const mobileDropdownRef = useRef(null);
   const notificationIdsRef = useRef(new Set());
 
   // Close dropdown on click outside
   useEffect(() => {
     const handleClickOutside = (event) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+      const clickedDesktop = desktopDropdownRef.current && desktopDropdownRef.current.contains(event.target);
+      const clickedMobile = mobileDropdownRef.current && mobileDropdownRef.current.contains(event.target);
+      if (!clickedDesktop && !clickedMobile) {
         setShowDropdown(false);
       }
     };
@@ -229,7 +232,7 @@ const Navbar = () => {
               <div className="w-px h-6 bg-gray-700"></div>
 
               {user ? (
-                <div className="flex items-center gap-4 relative" ref={dropdownRef}>
+                <div className="flex items-center gap-4 relative" ref={desktopDropdownRef}>
                   {isOwner && (
                     <Link
                       to="/owner"
@@ -303,8 +306,10 @@ const Navbar = () => {
                                   
                                   {/* Delete option */}
                                   <button
+                                    type="button"
+                                    aria-label="Delete notification"
                                     onClick={(e) => handleDelete(n._id, e)}
-                                    className="absolute right-3 top-3 p-1 rounded bg-black/20 text-gray-500 hover:text-red-400 hover:bg-black/50 opacity-0 group-hover:opacity-100 transition"
+                                    className="absolute right-3 top-3 p-1 rounded bg-black/20 text-gray-500 hover:text-red-400 hover:bg-black/50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition"
                                   >
                                     <Trash2 size={12} />
                                   </button>
@@ -368,10 +373,12 @@ const Navbar = () => {
             Play<span className="text-[#39FF14]">Now</span>
           </span>
         </Link>
-        <div className="flex items-center gap-3 relative" ref={dropdownRef}>
+        <div className="flex items-center gap-3 relative" ref={mobileDropdownRef}>
           {user && (
             <div className="relative">
               <button 
+                type="button"
+                aria-label="Toggle notifications"
                 onClick={() => setShowDropdown(!showDropdown)} 
                 className="text-gray-400 hover:text-white transition p-2 relative"
               >
@@ -420,6 +427,8 @@ const Navbar = () => {
                               <p className="text-[10px] text-gray-400 mt-1 leading-normal">{n.message}</p>
                             </div>
                             <button
+                              type="button"
+                              aria-label="Delete notification"
                               onClick={(e) => handleDelete(n._id, e)}
                               className="absolute right-2 top-2 p-1 rounded text-gray-600 hover:text-red-400"
                             >
@@ -434,7 +443,12 @@ const Navbar = () => {
               </AnimatePresence>
             </div>
           )}
-          <button aria-label="Search" className="text-gray-400 hover:text-white transition p-1">
+          <button
+            type="button"
+            aria-label="Search venues"
+            onClick={() => navigate('/venues')}
+            className="text-gray-400 hover:text-white transition p-1"
+          >
             <Search size={20} />
           </button>
         </div>
